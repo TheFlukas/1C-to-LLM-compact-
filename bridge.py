@@ -41,7 +41,7 @@ def find(d, q):
                 if q in b.split('\n', 1)[0].lower():
                     hits.append(n)
         if hits:
-            rows.append({'group': g, 'names': sorted(hits)[:200], 'total': len(hits)})
+            rows.append({'group': g, 'names': sorted(hits), 'total': len(hits)})
     return json.dumps(rows, ensure_ascii=False)
 
 
@@ -82,5 +82,12 @@ def compress(inputs_json, no_refs, out=OUT, tmp='/tmp/new'):
 
 def wipe(out=OUT):
     for n in os.listdir(out):
+        shutil.rmtree(os.path.join(out, n), ignore_errors=True)
+    return 'ok'
+
+
+def remove_dirs(rel_json, out=OUT):
+    """Удаляет папки конфигураций (первые сегменты путей) перед импортом готового out."""
+    for n in json.loads(rel_json):
         shutil.rmtree(os.path.join(out, n), ignore_errors=True)
     return 'ok'

@@ -19,6 +19,8 @@ button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:disable
 .row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.mut{color:var(--mut);font-size:12.5px}
 .grp{margin:8px 0 2px;font-weight:600;font-size:12.5px;color:var(--mut)}
 .chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border:1px solid var(--bd);border-radius:12px;cursor:pointer;background:var(--bg);font-size:12.5px}
+.chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.lnk{font-size:12px;color:var(--acc);cursor:pointer;margin-left:10px;font-weight:400}
 .chip:hover{border-color:var(--acc)}.sel .chip{background:var(--acc);color:#fff;border-color:var(--acc)}
 #res{max-height:620px;overflow:auto}pre{margin:0;white-space:pre-wrap;word-break:break-word}
 .log{max-height:160px;overflow:auto;font-size:12px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:6px;margin-top:8px;display:none;white-space:pre-wrap}
@@ -32,6 +34,9 @@ button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:disable
   <div class="row"><label><input type="checkbox" id="norefs"> без «Используется в»</label></div>
   <div class="row"><button class="p" id="bCompress" disabled>Сжать</button><button id="bWipe" disabled>Забыть сохранённое</button></div>
   <div class="log" id="log1"></div>
+  <hr style="border:0;border-top:1px solid var(--bd);margin:14px 0">
+  <div class="mut">Если отчёт слишком большой для браузера: сожмите его обычным Python (<code>python cfg2compact.py Отчёт.txt -o out</code>) и выберите здесь готовую папку <code>out</code> (или папку конкретной конфигурации внутри неё).</div>
+  <div class="row"><input type="file" id="dir" webkitdirectory></div>
  </section>
  <section><h2>2. Найти объекты</h2>
   <select id="cfg"></select>
@@ -89,25 +94,45 @@ worker.onmessage = (e) => {
   else if (m.type === 'fatal') { $('status').textContent = 'Ошибка запуска: ' + m.text; }
   else if (m.id) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(m.error)) : p.res(m.result); }
 };
+worker.onerror = (e) => { $('status').textContent = 'Фоновый поток упал (вероятно, не хватило памяти): ' + (e.message || ''); };
 const call = (cmd, args) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); worker.postMessage({ id, cmd, args }); });
 
 // ---- UI
 async function loadCfgs() {
   const l = await call('configs');
   $('cfg').innerHTML = l.length ? l.map((x) => `<option>${esc(x)}</option>`).join('') : '<option value="">(пока пусто — сожмите выгрузку)</option>';
-  $('found').innerHTML = '';
+  $('found').innerHTML = ''; lastFound = [];
   if (l.length) find();
 }
+let lastFound = [];
+const MAXCHIPS = 300;
 async function find() {
   if (!$('cfg').value) return;
-  const r = await call('find', { dir: $('cfg').value, q: $('q').value });
-  $('found').innerHTML = r.map((g) => `<div class="grp">${esc(g.group)} (${g.total})</div>` +
-    g.names.map((n) => `<span class="chip" data-o="${esc(g.group + '.' + n)}">${esc(n)}</span>`).join('')).join('') || '<div class="mut">Ничего не найдено</div>';
-  document.querySelectorAll('#found .chip').forEach((c) => c.onclick = () => { if (!selected.includes(c.dataset.o)) selected.push(c.dataset.o); renderSel(); });
+  lastFound = await call('find', { dir: $('cfg').value, q: $('q').value });
+  renderFound();
+}
+function renderFound() {
+  if (!lastFound.length) { $('found').innerHTML = '<div class="mut">Ничего не найдено</div>'; return; }
+  const total = lastFound.reduce((s, g) => s + g.names.length, 0);
+  $('found').innerHTML = `<div class="row"><button id="allFound">Выбрать все найденные (${total})</button></div>` +
+    lastFound.map((g, gi) => `<div class="grp">${esc(g.group)} (${g.names.length})
+      <span class="lnk" data-all="${gi}">выбрать все</span><span class="lnk" data-none="${gi}">снять</span></div>` +
+      g.names.slice(0, MAXCHIPS).map((n) => { const o = g.group + '.' + n;
+        return `<span class="chip${selected.includes(o) ? ' on' : ''}" data-o="${esc(o)}">${esc(n)}</span>`; }).join('') +
+      (g.names.length > MAXCHIPS ? `<div class="mut">показаны первые ${MAXCHIPS}; «выбрать все» берёт все ${g.names.length}</div>` : '')).join('');
+  const add = (g) => g.names.forEach((n) => { const o = g.group + '.' + n; if (!selected.includes(o)) selected.push(o); });
+  $('allFound').onclick = () => { lastFound.forEach(add); renderSel(); };
+  document.querySelectorAll('#found [data-all]').forEach((e) => e.onclick = () => { add(lastFound[e.dataset.all]); renderSel(); });
+  document.querySelectorAll('#found [data-none]').forEach((e) => e.onclick = () => {
+    const g = lastFound[e.dataset.none]; const set = new Set(g.names.map((n) => g.group + '.' + n));
+    selected = selected.filter((o) => !set.has(o)); renderSel(); });
+  document.querySelectorAll('#found .chip').forEach((c) => c.onclick = () => {
+    selected = selected.includes(c.dataset.o) ? selected.filter((x) => x !== c.dataset.o) : [...selected, c.dataset.o]; renderSel(); });
 }
 function renderSel() {
-  $('sel').innerHTML = selected.length ? selected.map((o) => `<span class="chip" data-o="${esc(o)}" title="убрать">${esc(o)} ✕</span>`).join('') : 'Пока ничего не выбрано — кликните по объекту слева.';
+  $('sel').innerHTML = selected.length ? `<div class="mut">Выбрано: ${selected.length}</div>` + selected.map((o) => `<span class="chip" data-o="${esc(o)}" title="убрать">${esc(o)} ✕</span>`).join('') : 'Пока ничего не выбрано — кликните по объекту слева.';
   document.querySelectorAll('#sel .chip').forEach((c) => c.onclick = () => { selected = selected.filter((x) => x !== c.dataset.o); renderSel(); });
+  if (typeof lastFound !== 'undefined' && lastFound.length) renderFound();
 }
 const full = () => PROMPT.replace('{task}', $('task').value.trim() || '<опишите задачу>') + '\n---\n\n' + pack;
 const copy = async (t, msg) => { await navigator.clipboard.writeText(t); $('stat').textContent = msg; };
@@ -118,6 +143,18 @@ $('bCompress').onclick = async () => {
   if (!files.length) { alert('Выберите файлы отчётов'); return; }
   busy(true); $('log1').textContent = ''; logTarget = $('log1'); $('log1').style.display = 'block';
   try { await call('compress', { files, noRefs: $('norefs').checked }); logTarget.textContent += 'Готово.\n'; await loadCfgs(); }
+  catch (e) { logTarget.textContent += 'Ошибка: ' + e.message + '\n'; }
+  busy(false);
+};
+$('dir').onchange = async () => {
+  const fs = [...$('dir').files]; if (!fs.length) return;
+  const parts = fs.map((f) => f.webkitRelativePath.split('/'));
+  const isCfgFolder = parts.some((p) => p.length === 2 && (p[1] === '_index.md' || p[1] === '_README.md'));
+  const items = fs.map((f, i) => ({ rel: (isCfgFolder ? parts[i] : parts[i].slice(1)).join('/'), file: f }))
+                  .filter((it) => it.rel.endsWith('.md') || it.rel.endsWith('.json'));
+  if (!items.length) { alert('В выбранной папке нет файлов .md'); return; }
+  busy(true); logTarget = $('log1'); $('log1').textContent = ''; $('log1').style.display = 'block';
+  try { await call('importOut', { items }); logTarget.textContent += 'Готово.\n'; await loadCfgs(); }
   catch (e) { logTarget.textContent += 'Ошибка: ' + e.message + '\n'; }
   busy(false);
 };

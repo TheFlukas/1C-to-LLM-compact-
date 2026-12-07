@@ -26,6 +26,20 @@ async function init() {
   post({ type: 'status', text: 'Готово' });
 }
 
+// Пишем файл в виртуальную ФС кусками, не держа весь файл в памяти ещё и как ArrayBuffer.
+async function writeStreamed(path, file) {
+  const fd = py.FS.open(path, 'w');
+  const reader = file.stream().getReader();
+  let done = 0;
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    py.FS.write(fd, value, 0, value.length);
+    done += value.length;
+  }
+  py.FS.close(fd);
+}
+
 const handlers = {
   async configs() { return JSON.parse(bridge.list_configs()); },
   async find({ dir, q }) { return JSON.parse(bridge.find(dir, q)); },
@@ -39,7 +53,7 @@ const handlers = {
       for (let i = 0; i < files.length; i++) {
         post({ type: 'log', text: 'Читаю ' + files[i].name + ' (' + Math.round(files[i].size / 1048576) + ' МБ)…' });
         const p = '/in/' + i + '.txt';
-        py.FS.writeFile(p, new Uint8Array(await files[i].arrayBuffer()));
+        await writeStreamed(p, files[i]);
         paths.push(p);
       }
       post({ type: 'log', text: 'Сжимаю (в браузере это дольше, чем в нативном Python — подождите)…' });
@@ -50,6 +64,20 @@ const handlers = {
     } finally {
       for (const p of paths) { try { py.FS.unlink(p); } catch (e) {} }
     }
+  },
+  async importOut({ items }) {
+    const tops = [...new Set(items.map((it) => it.rel.split('/')[0]))];
+    bridge.remove_dirs(JSON.stringify(tops));
+    let n = 0;
+    for (const it of items) {
+      const dir = it.rel.split('/').slice(0, -1).join('/');
+      py.FS.mkdirTree('/out/' + dir);
+      py.FS.writeFile('/out/' + it.rel, new Uint8Array(await it.file.arrayBuffer()));
+      if (++n % 200 === 0) post({ type: 'log', text: 'Загружено файлов: ' + n + ' из ' + items.length });
+    }
+    post({ type: 'log', text: 'Сохраняю в браузере…' });
+    await sync(false);
+    return tops;
   },
   async wipe() { bridge.wipe(); await sync(false); return 'ok'; },
 };

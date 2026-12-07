@@ -132,17 +132,19 @@ class ListProp:
 
 
 def read_text(path):
-    """Читает отчёт в любой из частых кодировок: UTF-16 (BOM), UTF-8 (с BOM или без), иначе cp1251."""
+    """Читает отчёт в любой из частых кодировок: UTF-16 (BOM), UTF-8 (с BOM или без), иначе cp1251.
+    Читает в текстовом режиме (переводы строк нормализуются сами) — без лишних копий в памяти."""
     with open(path, 'rb') as f:
-        data = f.read()
-    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
-        text = data.decode('utf-16')
-    else:
+        head = f.read(2)
+    encs = ['utf-16'] if head in (b'\xff\xfe', b'\xfe\xff') else ['utf-8-sig', 'cp1251']
+    for enc in encs:
         try:
-            text = data.decode('utf-8-sig')
+            with open(path, encoding=enc) as f:
+                return f.read()
         except UnicodeDecodeError:
-            text = data.decode('cp1251', errors='replace')
-    return text.replace('\r\n', '\n').replace('\r', '\n')
+            continue
+    with open(path, encoding='cp1251', errors='replace') as f:
+        return f.read()
 
 
 def logical_lines(path):
