@@ -131,10 +131,23 @@ class ListProp:
         self.key, self.items, self.indent = key, [], indent
 
 
+def read_text(path):
+    """Читает отчёт в любой из частых кодировок: UTF-16 (BOM), UTF-8 (с BOM или без), иначе cp1251."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        text = data.decode('utf-16')
+    else:
+        try:
+            text = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            text = data.decode('cp1251', errors='replace')
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
 def logical_lines(path):
     """Читает файл, склеивая многострочные значения в кавычках. Возвращает (indent, text)."""
-    with open(path, encoding='utf-8-sig') as f:
-        raw = f.read().split('\n')
+    raw = read_text(path).split('\n')
     i, n = 0, len(raw)
     while i < n:
         line = raw[i]
