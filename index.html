@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1С → компактный контекст для LLM</title>
+<style>
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#6b7280;--bd:#d9dce1;--acc:#2563eb;--card:#f6f7f9}
+@media(prefers-color-scheme:dark){:root{--bg:#16181d;--fg:#e8e9ec;--mut:#9aa1ad;--bd:#343841;--acc:#6ea0ff;--card:#1f2229}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:14px 20px;border-bottom:1px solid var(--bd);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header b{font-weight:600}#status{color:var(--mut);font-size:12.5px}
+main{display:grid;grid-template-columns:380px 1fr;gap:16px;padding:16px 20px;max-width:1500px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+section{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:14px}
+h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+input[type=text],textarea,select{width:100%;padding:7px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+button{padding:7px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer;font:inherit}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.mut{color:var(--mut);font-size:12.5px}
+.grp{margin:8px 0 2px;font-weight:600;font-size:12.5px;color:var(--mut)}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border:1px solid var(--bd);border-radius:12px;cursor:pointer;background:var(--bg);font-size:12.5px}
+.chip:hover{border-color:var(--acc)}.sel .chip{background:var(--acc);color:#fff;border-color:var(--acc)}
+#res{max-height:620px;overflow:auto}pre{margin:0;white-space:pre-wrap;word-break:break-word}
+.log{max-height:160px;overflow:auto;font-size:12px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:6px;margin-top:8px;display:none;white-space:pre-wrap}
+</style></head><body>
+<header><b>1С → компактный контекст для LLM</b><span id="status">Запуск…</span></header>
+<main>
+<div>
+ <section><h2>1. Сжать выгрузку</h2>
+  <div class="mut">Выберите текстовые отчёты (основная конфигурация, затем расширения). Файлы читаются локально в браузере и <b>никуда не загружаются</b>. Результат сохраняется в браузере — при следующем открытии сжимать заново не нужно.</div>
+  <div class="row"><input type="file" id="files" multiple accept=".txt,.md,text/plain"></div>
+  <div class="row"><label><input type="checkbox" id="norefs"> без «Используется в»</label></div>
+  <div class="row"><button class="p" id="bCompress" disabled>Сжать</button><button id="bWipe" disabled>Забыть сохранённое</button></div>
+  <div class="log" id="log1"></div>
+ </section>
+ <section><h2>2. Найти объекты</h2>
+  <select id="cfg"></select>
+  <div class="row"><input type="text" id="q" placeholder="часть имени или синонима: заявк"><button id="bFind">Найти</button></div>
+  <div id="found"></div>
+ </section>
+</div>
+<div>
+ <section><h2>3. Выбранные объекты</h2>
+  <div id="sel" class="sel mut"></div>
+  <div class="row">
+   <label><input type="checkbox" id="linked" checked> связанные регистры и соседи (--linked)</label>
+   <span class="mut">бюджет, симв.</span><input type="text" id="budget" value="120000" style="width:90px">
+  </div>
+  <button class="p" id="bPack" disabled>Собрать пакет</button> <button id="bClear">Очистить</button>
+ </section>
+ <section><h2>4. Задача и результат</h2>
+  <textarea id="task" rows="3" placeholder="Что нужно доработать: например, добавить в заявку поле «Температурный режим»…"></textarea>
+  <div class="row">
+   <button id="cPrompt">Копировать промпт + пакет</button>
+   <button id="cPack">Копировать только пакет</button>
+   <button id="dl">Скачать pack.md</button>
+   <span class="mut" id="stat"></span>
+  </div>
+  <div class="log" id="log2"></div>
+  <div id="res" class="mut" style="margin-top:8px"><pre id="pre">Пакет появится здесь.</pre></div>
+ </section>
+</div>
+</main>
+<script>
+const PROMPT = `Ты помогаешь дорабатывать конфигурацию 1С. Во вложении — пакет контекста
+по метаданным (кода модулей в нём нет).
+
+Задача: {task}
+
+Порядок работы:
+1. Пройди памятку из пакета и перечисли затронутые объекты: «Используется в»,
+   «поля через РС», движения, формы, макеты, подписки, подсистемы, обмены.
+2. Предложи изменения по объектам: что добавить/изменить, типы, где вывести на форму.
+3. Отдельно перечисли, что нужно проверить в коде/правах/отчётах, чего нет в пакете,
+   и какие модули тебе показать.
+Не выдумывай объекты и реквизиты, которых нет в пакете — запроси их.
+`;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let selected = [], pack = '';
+
+// ---- worker RPC
+const worker = new Worker('worker.js');
+let seq = 0; const pending = new Map(); let logTarget = null;
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'status') $('status').textContent = m.text;
+  else if (m.type === 'log') { if (logTarget) { logTarget.style.display = 'block'; logTarget.textContent += m.text + '\n'; logTarget.scrollTop = 1e9; } }
+  else if (m.type === 'fatal') { $('status').textContent = 'Ошибка запуска: ' + m.text; }
+  else if (m.id) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(m.error)) : p.res(m.result); }
+};
+const call = (cmd, args) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); worker.postMessage({ id, cmd, args }); });
+
+// ---- UI
+async function loadCfgs() {
+  const l = await call('configs');
+  $('cfg').innerHTML = l.length ? l.map((x) => `<option>${esc(x)}</option>`).join('') : '<option value="">(пока пусто — сожмите выгрузку)</option>';
+  $('found').innerHTML = '';
+  if (l.length) find();
+}
+async function find() {
+  if (!$('cfg').value) return;
+  const r = await call('find', { dir: $('cfg').value, q: $('q').value });
+  $('found').innerHTML = r.map((g) => `<div class="grp">${esc(g.group)} (${g.total})</div>` +
+    g.names.map((n) => `<span class="chip" data-o="${esc(g.group + '.' + n)}">${esc(n)}</span>`).join('')).join('') || '<div class="mut">Ничего не найдено</div>';
+  document.querySelectorAll('#found .chip').forEach((c) => c.onclick = () => { if (!selected.includes(c.dataset.o)) selected.push(c.dataset.o); renderSel(); });
+}
+function renderSel() {
+  $('sel').innerHTML = selected.length ? selected.map((o) => `<span class="chip" data-o="${esc(o)}" title="убрать">${esc(o)} ✕</span>`).join('') : 'Пока ничего не выбрано — кликните по объекту слева.';
+  document.querySelectorAll('#sel .chip').forEach((c) => c.onclick = () => { selected = selected.filter((x) => x !== c.dataset.o); renderSel(); });
+}
+const full = () => PROMPT.replace('{task}', $('task').value.trim() || '<опишите задачу>') + '\n---\n\n' + pack;
+const copy = async (t, msg) => { await navigator.clipboard.writeText(t); $('stat').textContent = msg; };
+const busy = (b) => ['bCompress', 'bPack', 'bWipe'].forEach((i) => $(i).disabled = b);
+
+$('bCompress').onclick = async () => {
+  const files = [...$('files').files];
+  if (!files.length) { alert('Выберите файлы отчётов'); return; }
+  busy(true); $('log1').textContent = ''; logTarget = $('log1'); $('log1').style.display = 'block';
+  try { await call('compress', { files, noRefs: $('norefs').checked }); logTarget.textContent += 'Готово.\n'; await loadCfgs(); }
+  catch (e) { logTarget.textContent += 'Ошибка: ' + e.message + '\n'; }
+  busy(false);
+};
+$('bWipe').onclick = async () => { if (confirm('Удалить сжатые данные из браузера?')) { await call('wipe'); selected = []; renderSel(); await loadCfgs(); } };
+$('bPack').onclick = async () => {
+  if (!selected.length) { alert('Выберите объекты'); return; }
+  busy(true);
+  try {
+    const r = await call('pack', { dir: $('cfg').value, objects: selected, linked: $('linked').checked, budget: +$('budget').value || 120000, maxLinked: 8 });
+    if (!r.ok) { $('log2').style.display = 'block'; $('log2').textContent = r.error; }
+    else { $('log2').style.display = 'none'; pack = r.text; $('pre').textContent = pack;
+      $('stat').textContent = `${Math.round(r.size / 1024)} КБ, ~${Math.round(pack.length / 3)} токенов (оценка)`; }
+  } catch (e) { $('log2').style.display = 'block'; $('log2').textContent = e.message; }
+  busy(false);
+};
+$('cPrompt').onclick = () => pack ? copy(full(), 'Промпт + пакет скопированы') : alert('Сначала соберите пакет');
+$('cPack').onclick = () => pack ? copy(pack, 'Пакет скопирован') : alert('Сначала соберите пакет');
+$('dl').onclick = () => { if (!pack) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([full()], { type: 'text/markdown' })); a.download = 'pack.md'; a.click(); };
+$('bClear').onclick = () => { selected = []; renderSel(); };
+$('bFind').onclick = find; $('q').onkeydown = (e) => { if (e.key === 'Enter') find(); };
+$('cfg').onchange = find;
+renderSel();
+call('configs').then(() => { busy(false); return loadCfgs(); }).catch((e) => { $('status').textContent = 'Ошибка: ' + e.message; });
+</script></body></html>
